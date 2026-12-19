@@ -1,0 +1,7 @@
+{
+  "bundle": "t002_macro_delete_check",
+  "source_file": "delete_check.sas",
+  "source_blob_sha": "e77ed558550e75f559af657fc200de22030bcd07",
+  "source_commit": "82c58abff3345bd68111dd4039466fff2f47bef6",
+  "notes": "ifrs17_delete_check macro copied as written, with the metadata LIBNAME pointed at a local library holding mock journal and orig_ tables, plus a caller"
+}

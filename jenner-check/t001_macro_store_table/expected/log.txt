@@ -1,0 +1,152 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4
+5          /* ---- environment stand-ins (mock data and a directory-check stub) ---- */
+6          %macro rsk_mkdirs_and_verify(dir);
+7              %put NOTE: using directory &dir;
+8          %mend;
+9          %let slam_lasr_library_name=mock;
+10         libname mockdata "%sysfunc(pathname(work))";
+NOTE: Libref MOCKDATA refers to the same physical library as WORK.
+NOTE: Libref MOCKDATA was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661
+11
+12         data mockdata.custom_sl_journal_flat;
+13             length INSURANCE_CONTRACT_GROUP_ID $30 ENTRY_TYPE_CD $10;
+14             input ACCOUNTING_EVENT_TK ASOFDATE :date9. GL_ACCOUNT_ID INSURANCE_CONTRACT_GROUP_ID $ ENTRY_TYPE_CD $;
+15             format ASOFDATE date9.;
+16             datalines;
+22         ;
+23         run;
+
+NOTE: The data set MOCKDATA.CUSTOM_SL_JOURNAL_FLAT has 5 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+24
+25         /* ---- the macro from ifrs17_store_table.sas ---- */
+26         %macro store_table(library_name= ,
+27         table_name=, testdir=, ICG_code = , ICG_code_short = , EOP_check = N);
+28             %rsk_mkdirs_and_verify(&testdir.);
+29
+30             libname SLAMLSR "%sysfunc(pathname(work))";
+31             libname test "&testdir";
+32
+33             %if &EOP_check = N
+34             %then %do;
+35             proc sql;
+36                 create table test.orig_&ICG_code_short as
+37             select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID from SLAMLSR.&table_name
+38             where INSURANCE_CONTRACT_GROUP_ID contains &ICG_code;
+39             %let resultcount=&sqlobs;
+40                 quit;
+41             %end;
+42             %else %do;
+43             proc sql;
+44                 create table test.orig_&ICG_code_short as
+45             select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID from SLAMLSR.&table_name
+46             where INSURANCE_CONTRACT_GROUP_ID contains &ICG_code and ENTRY_TYPE_CD = 'ERECLASS';
+47             %let resultcount=&sqlobs;
+48                 quit;
+49             %end;
+50
+51             proc sql;
+52                 create table test.tk_extract_&ICG_code_short as
+53             select ACCOUNTING_EVENT_TK from test.orig_&ICG_code_short;
+54                 quit;
+55
+56             proc export data=test.tk_extract_&ICG_code_short dbms=csv
+57                 outfile="&testdir/tk_extract_&ICG_code_short..csv"
+58                 replace;
+59             run;
+60
+61             %if &resultcount = 0
+62             %then %do;
+63                            %put ERROR: No entries existed for given requirements;
+64                        %end;
+65                     %else %do;
+66                            %put --------------------------------------------------------;
+67                            %put TEST_PASSES: Expected entries are available;
+68                            %put --------------------------------------------------------;
+69                        %end;
+70
+71         %mend;
+72
+73         %store_table(library_name=mock, table_name=custom_sl_journal_flat,
+74             testdir=%sysfunc(pathname(work)), ICG_code="ICG_LIFE", ICG_code_short=life);
+NOTE: using directory /tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661
+NOTE: Libref SLAMLSR refers to the same physical library as MOCKDATA.
+NOTE: Libref SLAMLSR was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661
+NOTE: Libref TEST refers to the same physical library as MOCKDATA.
+NOTE: Libref TEST was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table TEST.ORIG_LIFE created, with 4 rows and 4 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.03 seconds
+      cpu time            0.03 seconds
+      
+
+NOTE: Table TEST.TK_EXTRACT_LIFE created, with 4 rows and 1 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+75         /**********************************************************************
+76         *   PRODUCT:   SAS
+77         *   VERSION:   9.4
+78         *   CREATOR:   External File Interface
+79         *   DATE:      01JAN20
+80         *   DESC:      Generated SAS Datastep Code
+81         *   TEMPLATE SOURCE:  (None Specified.)
+82         ***********************************************************************/
+83            data _null_;
+84            %let _EFIERR_ = 0; /* set the ERROR detection macro variable */
+85            %let _EFIREC_ = 0;     /* clear export record count macro variable */
+86            file '/tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661/tk_extract_life.csv' delimiter=',' DSD DROPOVER lrecl=32767;
+87            if _n_ = 1 then        /* write column names or labels */
+88             do;
+89               put
+90                  "ACCOUNTING_EVENT_TK"
+91               ;
+92             end;
+93           set TEST.TK_EXTRACT_LIFE end=EFIEOD;
+94               format ACCOUNTING_EVENT_TK best12. ;
+95             do;
+96               EFIOUT + 1;
+97               put ACCOUNTING_EVENT_TK ;
+98               ;
+99             end;
+100           if _ERROR_ then call symputx('_EFIERR_',1);  /* set ERROR detection macro variable */
+101           if EFIEOD then call symputx('_EFIREC_',EFIOUT);
+102           run;
+NOTE: 5 records were written to the file '/tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661/tk_extract_life.csv'.
+      The minimum record length was 4.
+      The maximum record length was 19.
+NOTE: There were 4 observations read from the data set TEST.TK_EXTRACT_LIFE.
+4 records created in /tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661/tk_extract_life.csv from TEST.TK_EXTRACT_LIFE.
+NOTE: "/tmp/work/r_84287c1bc8b94d008559ffb82f40092d/work/652916c7-f48c-4511-8bd4-5e50e24fc661/tk_extract_life.csv" file was successfully created.
+NOTE: PROCEDURE EXPORT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+ERROR: No entries existed for given requirements
+103
+104        proc print data=test.orig_life; run;
+
+NOTE: There were 4 observations read from the data set TEST.ORIG_LIFE.
+NOTE: PROCEDURE PRINT used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+

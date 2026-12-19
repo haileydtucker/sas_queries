@@ -1,0 +1,9 @@
+                                                   The Jenner System             13:11 Saturday, December 19, 2026     1
+
+                Obs    ACCOUNTING_EVENT_TK     ASOFDATE    GL_ACCOUNT_ID    INSURANCE_CONTRACT_GROUP_ID
+
+                 1             1001           31DEC2020         4100                ICG_LIFE_A
+                 2             1001           31DEC2020         4100                ICG_LIFE_A
+                 3             1001           31DEC2020         4200                ICG_LIFE_A
+                 4             1001           31DEC2020         4300                ICG_LIFE_C
+
