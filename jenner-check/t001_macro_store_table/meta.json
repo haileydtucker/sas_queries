@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_macro_store_table",
+  "source_file": "ifrs17_store_table.sas",
+  "source_blob_sha": "22036b58845016a877c6f95ae0053ec904eea3f3",
+  "source_commit": "82c58abff3345bd68111dd4039466fff2f47bef6",
+  "notes": "store_table macro copied as written, with the metadata LIBNAME pointed at a local library holding a small mock journal table, plus a caller"
+}

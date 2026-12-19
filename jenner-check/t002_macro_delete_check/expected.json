@@ -1,0 +1,18 @@
+{
+  "_captured_at": "2026-12-19T13:11:35.898560Z",
+  "_captured_run_id": "r_258612f2f1254d68bc737369033a88a0",
+  "status": "ok",
+  "exit_code": 0,
+  "log_contains": [
+    "TEST_PASSES",
+    "NOTE: Table TEST.ORIG_LIFE created, with 4 rows and 4 columns.",
+    "NOTE: Table TEST.UPDATED_LIFE created, with 4 rows and 4 columns."
+  ],
+  "log_does_not_contain": [
+    "[JENNER-ERROR"
+  ],
+  "diagnostics": {
+    "parse_warnings": [],
+    "runtime_warnings": []
+  }
+}

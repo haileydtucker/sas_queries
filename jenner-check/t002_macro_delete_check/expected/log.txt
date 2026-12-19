@@ -1,0 +1,244 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3
+4          /* ---- environment stand-ins (mock data and a directory-check stub) ---- */
+5          %macro rsk_mkdirs_and_verify(dir);
+6              %put NOTE: using directory &dir;
+7          %mend;
+8          %let slam_lasr_library_name=mock;
+9          libname mockdata "%sysfunc(pathname(work))";
+NOTE: Libref MOCKDATA refers to the same physical library as WORK.
+NOTE: Libref MOCKDATA was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+10
+11         data mockdata.custom_sl_journal_flat;
+12             length INSURANCE_CONTRACT_GROUP_ID $30 ENTRY_TYPE_CD $10;
+13             input ACCOUNTING_EVENT_TK ASOFDATE :date9. GL_ACCOUNT_ID INSURANCE_CONTRACT_GROUP_ID $ ENTRY_TYPE_CD $;
+14             format ASOFDATE date9.;
+15             datalines;
+21         ;
+22         run;
+
+NOTE: The data set MOCKDATA.CUSTOM_SL_JOURNAL_FLAT has 5 observations and 5 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+23
+24
+25         /* orig_ table as store_table would have written it before the delete adjustment */
+26         libname test "%sysfunc(pathname(work))";
+NOTE: Libref TEST refers to the same physical library as MOCKDATA.
+NOTE: Libref TEST was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+27         proc sql;
+28             create table test.orig_life as
+29             select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID
+30             from mockdata.custom_sl_journal_flat
+31             where INSURANCE_CONTRACT_GROUP_ID contains "ICG_LIFE";
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table TEST.ORIG_LIFE created, with 4 rows and 4 columns.
+32         quit;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.03 seconds
+      cpu time            0.03 seconds
+      
+
+33
+34         /* ---- the macro from delete_check.sas ---- */
+35         options mprint mlogic symbolgen;
+36
+37         %macro ifrs17_delete_check(slam_lasr_library_name=mock,
+38             outdir=$main::basepath/log/out_17, table_name=custom_sl_journal_flat, testdir=$main::basepath/test_files,
+39             ICG_code = , ICG_code_short = ,  EOP_check = N, delete = N);
+40             %rsk_mkdirs_and_verify(&outdir.);
+41             %rsk_mkdirs_and_verify(&testdir.);
+42
+43             libname SLAMLSR "%sysfunc(pathname(work))";
+44             libname out "&outdir";
+45             libname test "&testdir";
+46
+47             %if &EOP_check = N
+48                 %then %do;
+49             /*Keeping rows from current table where the TK is in original table*/
+50             /*The table generated should be the same as original if no rows were deleted*/
+51             proc sql;
+52                 create table test.updated_&ICG_code_short as
+53         		select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID from SLAMLSR.&table_name
+54                 where INSURANCE_CONTRACT_GROUP_ID contains &ICG_code;
+55                 quit;
+56             %end;
+57             %else %do;
+58             proc sql;
+59                 create table test.updated_&ICG_code_short as
+60         		select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID from SLAMLSR.&table_name
+61                 where INSURANCE_CONTRACT_GROUP_ID contains &ICG_code and ENTRY_TYPE_CD = "ERECLASS";
+62                 quit;
+63             %end;
+64
+65             /*Extracting number of observations in the original_table for ICG Code*/
+66         	proc sql noprint;
+67                 create table result_&ICG_code_short
+68                 as select * from test.orig_&ICG_code_short;
+69                 %let orig_obs=&sqlobs;
+70             quit;
+71
+72             /*Extracting number of observations in the new table to compare to original for ICG Code*/
+73             proc sql noprint;
+74                 create table result_&ICG_code_short
+75                 as select * from test.updated_&ICG_code_short;
+76                 %let updated_obs=&sqlobs;
+77             quit;
+78
+79             %if &delete = 'N'
+80                %then %do; /*when this is uncommented the cycle hangs*/
+81                 %if &orig_obs = &updated_obs
+82                 %then %do;
+83                     %put --------------------------------------------------------;
+84                     %put TEST_PASSES: NO ENTRIES WERE DELETED;
+85                     %put --------------------------------------------------------;
+86                     %end;
+87                 %else %do;
+88                    proc export data=updated_&ICG_code_short dbms=csv
+89                                    outfile="&outdir/updated_&ICG_code_short..csv"
+90                                    replace;
+91                                run;
+92                    proc export data=test.orig_&ICG_code_short dbms=csv
+93                                    outfile="&outdir/orig_&ICG_code_short..csv"
+94                                    replace;
+95                                run;
+96                    %put ERROR: Entries were deleted for &ICG_code;
+97                    %put ------------------------------;
+98                    %put Unexpected results indicating that entries were deleted;
+99                    %put Check updated_&ICG_code_short and orig_&ICG_code_short in out_17 to see what &ICG_code entries were deleted;
+100                   %put ------------------------------;
+101                   %end;
+102              %end;
+103            %else %do;
+104                %if &orig_obs = &updated_obs
+105                %then %do;
+106                           proc export data=updated_table_&ICG_code_short dbms=csv
+107                                           outfile="&outdir/updated_&ICG_code_short..csv"
+108                                           replace;
+109                                       run;
+110                           proc export data=test.orig_&ICG_code_short dbms=csv
+111                                           outfile="&outdir/orig_&ICG_code_short..csv"
+112                                           replace;
+113                                       run;
+114                           %put ERROR: Entries were not deleted for &ICG_code;
+115                           %put ------------------------------;
+116                           %put Unexpected results indicating that entries were not deleted;
+117                           %put Check updated_&ICG_code_short and orig_&ICG_code_short in out_17 to see what &ICG_code entries exist that should have been deleted;
+118                           %put ------------------------------;
+119                     %end;
+120                %else %do;
+121                    %put --------------------------------------------------------;
+122                    %put TEST_PASSES: CORRECT ENTRIES WERE DELETED;
+123                    %put --------------------------------------------------------;
+124                   %end;
+125             %end;
+126
+127        %mend;
+128
+129        %ifrs17_delete_check(slam_lasr_library_name=mock, outdir=%sysfunc(pathname(work)),
+130            testdir=%sysfunc(pathname(work)), table_name=custom_sl_journal_flat,
+131            ICG_code="ICG_LIFE", ICG_code_short=life, delete='N');
+MLOGIC(IFRS17_DELETE_CHECK):  Beginning execution.
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter SLAM_LASR_LIBRARY_NAME has value mock
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter OUTDIR has value /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter TABLE_NAME has value custom_sl_journal_flat
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter TESTDIR has value /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter ICG_CODE has value "ICG_LIFE"
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter ICG_CODE_SHORT has value life
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter EOP_CHECK has value N
+MLOGIC(IFRS17_DELETE_CHECK):  Parameter DELETE has value 'N'
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Beginning execution.
+SYMBOLGEN:  Macro variable OUTDIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Parameter DIR has value /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+SYMBOLGEN:  Macro variable DIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  %PUT NOTE: using directory &dir
+NOTE: using directory /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Ending execution.
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Beginning execution.
+SYMBOLGEN:  Macro variable TESTDIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Parameter DIR has value /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+SYMBOLGEN:  Macro variable DIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  %PUT NOTE: using directory &dir
+NOTE: using directory /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+MLOGIC(RSK_MKDIRS_AND_VERIFY):  Ending execution.
+SYMBOLGEN:  Macro variable EOP_CHECK resolves to N
+MLOGIC(IFRS17_DELETE_CHECK):  %IF condition &EOP_check = N is TRUE
+SYMBOLGEN:  Macro variable OUTDIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+SYMBOLGEN:  Macro variable TESTDIR resolves to /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+SYMBOLGEN:  Macro variable ICG_CODE_SHORT resolves to life
+SYMBOLGEN:  Macro variable TABLE_NAME resolves to custom_sl_journal_flat
+SYMBOLGEN:  Macro variable ICG_CODE resolves to "ICG_LIFE"
+MPRINT(IFRS17_DELETE_CHECK):   ;
+MPRINT(IFRS17_DELETE_CHECK):   libname SLAMLSR "/tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d";
+MPRINT(IFRS17_DELETE_CHECK):   libname out "/tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d";
+MPRINT(IFRS17_DELETE_CHECK):   libname test "/tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d";
+MPRINT(IFRS17_DELETE_CHECK):   proc sql;
+MPRINT(IFRS17_DELETE_CHECK):   create table test.updated_life as select min(ACCOUNTING_EVENT_TK) as ACCOUNTING_EVENT_TK, ASOFDATE, GL_ACCOUNT_ID, INSURANCE_CONTRACT_GROUP_ID from SLAMLSR.custom_sl_journal_flat where INSURANCE_CONTRACT_GROUP_ID contains "ICG_LIFE";
+MPRINT(IFRS17_DELETE_CHECK):   quit;
+NOTE: Libref SLAMLSR refers to the same physical library as MOCKDATA.
+NOTE: Libref SLAMLSR was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+NOTE: Libref OUT refers to the same physical library as MOCKDATA.
+NOTE: Libref OUT was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+NOTE: Libref TEST refers to the same physical library as MOCKDATA.
+NOTE: Libref TEST was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_258612f2f1254d68bc737369033a88a0/work/8e5a59bb-3542-4d5e-a075-37117af55a2d
+NOTE: The query requires remerging summary statistics back with the original data.
+NOTE: Table TEST.UPDATED_LIFE created, with 4 rows and 4 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.02 seconds
+      cpu time            0.02 seconds
+      
+
+SYMBOLGEN:  Macro variable ICG_CODE_SHORT resolves to life
+SYMBOLGEN:  Macro variable ICG_CODE_SHORT resolves to life
+MPRINT(IFRS17_DELETE_CHECK):   proc sql noprint;
+MPRINT(IFRS17_DELETE_CHECK):   create table result_life as select * from test.orig_life;
+NOTE: Table WORK.RESULT_LIFE created, with 4 rows and 4 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+SYMBOLGEN:  Macro variable SQLOBS resolves to 4
+MLOGIC(IFRS17_DELETE_CHECK):  %LET (variable name is ORIG_OBS)
+MPRINT(IFRS17_DELETE_CHECK):   quit;
+SYMBOLGEN:  Macro variable ICG_CODE_SHORT resolves to life
+SYMBOLGEN:  Macro variable ICG_CODE_SHORT resolves to life
+MPRINT(IFRS17_DELETE_CHECK):   proc sql noprint;
+MPRINT(IFRS17_DELETE_CHECK):   create table result_life as select * from test.updated_life;
+NOTE: Table WORK.RESULT_LIFE created, with 4 rows and 4 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.01 seconds
+      cpu time            0.01 seconds
+      
+
+SYMBOLGEN:  Macro variable SQLOBS resolves to 4
+MLOGIC(IFRS17_DELETE_CHECK):  %LET (variable name is UPDATED_OBS)
+MPRINT(IFRS17_DELETE_CHECK):   quit;
+SYMBOLGEN:  Macro variable DELETE resolves to 'N'
+MPRINT(IFRS17_DELETE_CHECK):   ;
+MLOGIC(IFRS17_DELETE_CHECK):  %IF condition &delete = 'N' is TRUE
+SYMBOLGEN:  Macro variable ORIG_OBS resolves to 4
+SYMBOLGEN:  Macro variable UPDATED_OBS resolves to 4
+MLOGIC(IFRS17_DELETE_CHECK):  %IF condition &orig_obs = &updated_obs is TRUE
+MLOGIC(IFRS17_DELETE_CHECK):  %PUT --------------------------------------------------------
+--------------------------------------------------------
+MLOGIC(IFRS17_DELETE_CHECK):  %PUT TEST_PASSES: NO ENTRIES WERE DELETED
+TEST_PASSES: NO ENTRIES WERE DELETED
+MLOGIC(IFRS17_DELETE_CHECK):  %PUT --------------------------------------------------------
+--------------------------------------------------------
+MLOGIC(IFRS17_DELETE_CHECK):  Ending execution.
